@@ -50,7 +50,14 @@ ID, so the scope is the user, not the session.
 
 Each value that the plugin reads goes into an in-memory set. The `tool.hook("execute.after")` replaces each of these
 values in the text content of every tool result with `[secret:NAME]`. So `echo $TOKEN` does not show the token to the
-model. Values shorter than 4 characters are not redacted, because they match too much ordinary text.
+model.
+
+- A value is replaced only as a whole word: the characters before and after it are not letters, digits or `_`.
+- Values shorter than 8 characters are not redacted.
+
+Both rules come from a test with the value `Test`. The plugin replaced `Test` inside `Tested` and `Tests` everywhere
+in the history. This damaged ordinary text, and the damaged words told the model the value. Real tokens are long and
+random, so the two rules do not let them through.
 
 Limit: redaction matches the exact value. An encoded value (base64, URL encoding) passes. The agent is not an
 adversary here; the redaction stops accidents, not attacks.

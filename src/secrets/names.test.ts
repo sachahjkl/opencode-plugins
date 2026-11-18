@@ -33,11 +33,27 @@ test("the search attributes split into items on a repeated key", () => {
 
 test("the redactor replaces values, longest first", () => {
   const redactor = new Redactor()
-  redactor.add("SHORT", "abc")
+  redactor.add("SHORT", "abcdefg")
   redactor.add("TOKEN", "s3cr3t-value")
   redactor.add("LONGER", "s3cr3t-value-2")
   expect(redactor.size).toBe(2)
-  expect(redactor.redact("a s3cr3t-value-2 b s3cr3t-value abc")).toBe("a [secret:LONGER] b [secret:TOKEN] abc")
+  expect(redactor.redact("a s3cr3t-value-2 b s3cr3t-value abcdefg")).toBe("a [secret:LONGER] b [secret:TOKEN] abcdefg")
+})
+
+// The case that broke the first version: the value "Test" replaced inside "Tests" and "Tested" told the model the value.
+test("the redactor replaces whole words only", () => {
+  const redactor = new Redactor()
+  redactor.add("TOKEN", "Testvalue")
+  expect(redactor.redact("Testvalues Testvalue_x xTestvalue")).toBe("Testvalues Testvalue_x xTestvalue")
+  expect(redactor.redact("Bearer Testvalue, (Testvalue) Testvalue")).toBe(
+    "Bearer [secret:TOKEN], ([secret:TOKEN]) [secret:TOKEN]",
+  )
+})
+
+test("the redactor treats the value as text, not as a pattern", () => {
+  const redactor = new Redactor()
+  redactor.add("TOKEN", "a.b*c+d?")
+  expect(redactor.redact("x a.b*c+d? axbbbcd")).toBe("x [secret:TOKEN] axbbbcd")
 })
 
 test("the redactor walks nested results in place", () => {

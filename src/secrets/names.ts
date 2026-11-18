@@ -48,13 +48,26 @@ export function parseSearchAttributes(stderr: string, service: string): ListedSe
 }
 
 // Values shorter than this match too much ordinary text to be replaced.
-export const MIN_REDACTED_LENGTH = 4
+export const MIN_REDACTED_LENGTH = 8
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+
+interface Entry {
+  readonly name: string
+  readonly pattern: RegExp
+}
 
 export class Redactor {
-  readonly #values = new Map<string, string>()
+  readonly #values = new Map<string, Entry>()
 
   add(name: string, value: string): void {
-    if (value.length >= MIN_REDACTED_LENGTH) this.#values.set(value, name)
+    if (value.length < MIN_REDACTED_LENGTH) return
+    // Whole words only: a value inside a longer word is ordinary text, and replacing it there tells the model which
+    // letters the value has.
+    const pattern = new RegExp(`(?<![A-Za-z0-9_])${escapeRegExp(value)}(?![A-Za-z0-9_])`, "g")
+    this.#values.set(value, { name, pattern })
   }
 
   get size(): number {
@@ -66,7 +79,9 @@ export class Redactor {
     // Longest first, so that a value that contains another one is replaced whole.
     const values = [...this.#values.keys()].sort((a, b) => b.length - a.length)
     for (const value of values) {
-      if (result.includes(value)) result = result.replaceAll(value, `[secret:${this.#values.get(value)}]`)
+      if (!result.includes(value)) continue
+      const entry = this.#values.get(value)
+      if (entry) result = result.replace(entry.pattern, `[secret:${entry.name}]`)
     }
     return result
   }

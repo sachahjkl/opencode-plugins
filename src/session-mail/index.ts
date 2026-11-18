@@ -36,7 +36,10 @@ export default Plugin.define({
       const name = address.toLowerCase()
       if (!isName(name)) throw new Error(`"${address}" is neither a session ID (ses_...) nor a valid name`)
       const sessionID = await registry.resolve(name)
-      if (!sessionID) throw new Error(`no session has the name "${name}". Call ${NAMESPACE}_peers to see the names.`)
+      if (!sessionID)
+        throw new Error(
+          `no session has the name "${name}". Call the peers tool of the ${NAMESPACE} namespace to see the names.`,
+        )
       if (await isLive(sessionID)) return sessionID
       await registry.remove(name)
       throw new Error(`the session of "${name}" no longer exists; the name is free again`)
@@ -67,7 +70,7 @@ export default Plugin.define({
           return {
             content: name
               ? `name: ${name}\nsession: ${context.sessionID}`
-              : `session: ${context.sessionID}\nThis session has no name. Call ${NAMESPACE}_name to claim one.`,
+              : `session: ${context.sessionID}\nThis session has no name. Call the name tool of the ${NAMESPACE} namespace to claim one.`,
           }
         },
       })

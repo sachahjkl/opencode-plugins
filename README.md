@@ -40,9 +40,9 @@ The secrets plugin needs `secret-tool` (libsecret) and a Secret Service, such as
     {
       "package": "/path/to/opencode-plugins/src/secrets",
       // Only if secret-tool is not on the PATH of the OpenCode server.
-      "options": { "secretTool": "/run/current-system/sw/bin/secret-tool" },
-    },
-  ],
+      "options": { "secretTool": "/run/current-system/sw/bin/secret-tool" }
+    }
+  ]
 }
 ```
 

@@ -86,7 +86,7 @@ export default Plugin.define({
       editor.add({
         name: "request",
         description:
-          "Ask the user for a secret through a form, and store it in the keyring. The value is not returned. After this, use $NAME in shell commands: the shell gets the value as an environment variable. Call secret_list first: do not ask again for a secret that exists, unless it is wrong or expired (then set overwrite).",
+          "Ask the user for a secret through a form, and store it in the keyring. The value is not returned. After this, use $NAME in shell commands: the shell gets the value as an environment variable. Call the list tool of this namespace first: do not ask again for a secret that exists, unless it is wrong or expired (then set overwrite).",
         input: {
           type: "object",
           properties: {
