@@ -11,6 +11,12 @@ Tools in the `mail` namespace:
 - `mail_send`: send a message to a name or a session ID. With `wake` (default), the recipient starts a turn. With
   `notice`, it reads the message at its next turn.
 - `mail_whoami`: the address of this session.
+- `mail_start`: start a new top-level session in a project folder, with a name and a first message. The new session
+  uses the model of the caller unless you give another one.
+
+Tools in the `project` namespace:
+
+- `project_update`: change the name, the color or the image (PNG, SVG, JPEG or WebP, 90 KiB or less) of a project.
 
 The recipient sees who sent the message and how to answer. A sender can send 30 messages in 10 minutes
 (options `maxPerWindow` and `windowMinutes`).

@@ -2,7 +2,7 @@
 
 Three OpenCode V2 server plugins in TypeScript, run by Bun inside the OpenCode server:
 
-- `src/session-mail`: messages between sessions.
+- `src/session-mail`: messages between sessions, new top-level sessions, and project name and image.
 - `src/secrets`: secrets in the system keyring or OpenBao, asked through a form, given to shell commands.
 - `src/google-ai-plan`: Google AI Ultra subscription authentication via OAuth + DPoP over the Interactions per-user-quota API.
 

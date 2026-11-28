@@ -35,6 +35,47 @@ does not sign messages: there is no other party to protect against.
   text comes from another agent, not from the user, and gives the reply address.
 - The prompt metadata carries `{ sessionMail: { from, id } }` for clients and other plugins.
 
+## Start
+
+Agents start subagents by habit, even for work that belongs to another project or that lasts. A subagent is bound to
+its parent: it shows only inside the parent, and its result goes back to the parent. A project such as `ardoise` then
+has no session of its own, and the user cannot follow its work in the list of sessions.
+
+`mail_start` makes a top-level session, as the user does in a client:
+
+- `directory` is the project folder. It must exist. `~` is expanded. OpenCode makes the project record of a new folder
+  when the first session opens there.
+- `name` claims a mail name for the new session, so that other sessions can reach it at once.
+- `text` is the first message. It goes through the same path as `mail_send`: the envelope names the caller, so the
+  new session can answer. Without `text`, the session waits, idle.
+- The model is the model of the caller unless `model` says another one (`providerID/modelID`). The default model of
+  the server can be one that has no credit; the caller's model works, because the caller runs on it.
+- The agent is the default agent of the server unless `agent` says another one. The caller can be a subagent with a
+  narrow agent, so its agent is not copied.
+
+The tool description and the namespace description say when a dedicated session is better than a subagent. That text
+is the only nudge: an instruction injected in every request costs tokens in every session for a rare decision.
+
+Refused: a separate plugin for sessions. Starting a session and sending it a message are one action for the caller,
+and the name registry is already here.
+
+## Projects
+
+`project_update` changes the name, the color and the image of a project, as the user does in a client. The plugin
+context has no project API, so the tool calls `opencode api`:
+
+1. `GET /api/location?location[directory]=<dir>` gives the project ID of a folder.
+2. `PATCH /api/project/<id>` sets `name` and `icon`. The server merges the fields of `icon`: a field that is
+   absent stays, and an empty string removes it. So the patch holds only the changed fields, and `url` (the image
+   that OpenCode found in the folder) is never touched.
+
+The image is a file (PNG, SVG, JPEG or WebP), sent as a `data:` URI in `icon.override`, the image that the user
+chose. An empty `icon` sends `override: ""` and removes it.
+
+`mail_start` is pinned in the Code Mode catalog. Without the pin, the catalog showed 3 of the 5 mail tools, and start
+was not one of them: an agent did not see it without a search, which is the habit this tool must change. `opencode api` takes the body only as an argument, and Linux limits one argument to 128 KiB, so the file
+must be 90 KiB or less. A 256 × 256 PNG is far below that.
+
 ## Limits
 
 Two agents that answer each other can loop without end. The plugin counts the messages of each sender in a sliding
