@@ -5,7 +5,7 @@ Three OpenCode server plugins. Each plugin is one folder in `src/` that OpenCode
 Node built-ins and that API.
 
 - `src/session-mail`: the sessions of one machine send messages to each other.
-- `src/secrets`: the agent asks the user for a secret, the plugin keeps it in the system keyring, and shell commands
+- `src/secrets`: the agent asks the user for a secret, the plugin keeps it in a store (the system keyring or OpenBao), and shell commands
   receive it as an environment variable. The model never sees the value.
 - `src/google-ai-plan`: authenticates with a Google AI Ultra subscription via OAuth + DPoP and routes OpenCode's
   built-in Google Interactions driver to `interactions:createPerUserQuota`.

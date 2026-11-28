@@ -3,17 +3,20 @@
 Three OpenCode V2 server plugins in TypeScript, run by Bun inside the OpenCode server:
 
 - `src/session-mail`: messages between sessions.
-- `src/secrets`: secrets in the system keyring, asked through a form, given to shell commands.
+- `src/secrets`: secrets in the system keyring or OpenBao, asked through a form, given to shell commands.
 - `src/google-ai-plan`: Google AI Ultra subscription authentication via OAuth + DPoP over the Interactions per-user-quota API.
 
 ## Build and test
 
-- `nix develop` gives Bun, Node, `secret-tool` and the hooks.
+- `nix develop` gives Bun, Node, `secret-tool`, `bao` and the hooks.
 - `npm ci` fetches the type packages (`@opencode/plugin`) and TypeScript. npm, not Bun, owns the lock file, because
   Nix imports `package-lock.json`.
 - `bun test` runs the unit tests. `bun run check` runs `tsc --noEmit`.
 - `nix flake check` runs the tests, the type check and the pre-commit hooks.
 - A test that writes to the real keyring is opt-in: `OPENCODE_SECRETS_KEYRING_TEST=1 bun test`.
+- The OpenBao tests start a dev server on loopback: `OPENCODE_SECRETS_OPENBAO_TEST=1 bun test`. `nix flake check`
+  turns them on.
+- `nix build` gives one folder per plugin, without tests. nixconfig loads the plugins from there.
 
 ## Rules
 

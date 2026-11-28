@@ -1,7 +1,7 @@
 import { Plugin } from "@opencode/plugin"
 import { askString, Forms } from "./form.ts"
-import { Keyring } from "./keyring.ts"
 import { isName, Redactor, referencedNames } from "./names.ts"
+import { createStore, parseStoreConfig } from "./store.ts"
 
 const NAMESPACE = "secret"
 
@@ -19,24 +19,30 @@ function requireName(input: unknown): string {
 export default Plugin.define({
   id: "secrets",
   async setup(ctx) {
-    const keyring = new Keyring(typeof ctx.options.secretTool === "string" ? ctx.options.secretTool : undefined)
+    const config = parseStoreConfig(ctx.options)
+    const store = createStore(config)
+    const storeLabel =
+      config.backend === "keyring"
+        ? "Stored in the system keyring. The agent does not see it."
+        : "Stored in OpenBao. The agent does not see it."
     const forms = new Forms(typeof ctx.options.opencode === "string" ? ctx.options.opencode : undefined)
     const redactor = new Redactor()
 
     // The names of the stored secrets. The shell hook looks up only these names, so `$HOME` or `$PATH` in a command
-    // does not start a keyring lookup. Our own tools keep the set current; a secret added outside OpenCode appears
+    // does not start a store lookup. Our own tools keep the set current; a secret added outside OpenCode appears
     // at the next secret_list.
     const known = new Set<string>()
     const refresh = async () => {
-      const secrets = await keyring.list()
+      const secrets = await store.list()
       known.clear()
       for (const secret of secrets) known.add(secret.name)
       return secrets
     }
-    await refresh().catch((error) => console.error(`[secrets] cannot read the keyring: ${error}`))
+    // Not awaited: a slow or absent store must not delay OpenCode.
+    void refresh().catch((error) => console.error(`[secrets] cannot read the secret store: ${error}`))
 
     const read = async (name: string) => {
-      const value = await keyring.lookup(name)
+      const value = await store.lookup(name)
       if (value !== undefined) redactor.add(name, value)
       return value
     }
@@ -64,7 +70,7 @@ export default Plugin.define({
       editor.namespace({
         name: NAMESPACE,
         description:
-          "Secrets in the system keyring. The agent never sees a value: a shell command that names $NAME gets the secret NAME as an environment variable.",
+          "Secrets in a secret store (the system keyring or OpenBao). The agent never sees a value: a shell command that names $NAME gets the secret NAME as an environment variable.",
       })
 
       editor.add({
@@ -86,7 +92,7 @@ export default Plugin.define({
       editor.add({
         name: "request",
         description:
-          "Ask the user for a secret through a form, and store it in the keyring. The value is not returned. After this, use $NAME in shell commands: the shell gets the value as an environment variable. Call the list tool of this namespace first: do not ask again for a secret that exists, unless it is wrong or expired (then set overwrite).",
+          "Ask the user for a secret through a form, and store it in the secret store. The value is not returned. After this, use $NAME in shell commands: the shell gets the value as an environment variable. Call the list tool of this namespace first: do not ask again for a secret that exists, unless it is wrong or expired (then set overwrite).",
         input: {
           type: "object",
           properties: {
@@ -122,19 +128,13 @@ export default Plugin.define({
               title: `Secret ${name}`,
               field: {
                 title: name,
-                description: [
-                  description,
-                  reason ? `Why: ${reason}` : "",
-                  "Stored in the system keyring. The agent does not see it.",
-                ]
-                  .filter(Boolean)
-                  .join("\n"),
+                description: [description, reason ? `Why: ${reason}` : "", storeLabel].filter(Boolean).join("\n"),
               },
             },
             context.signal,
           )
           if (outcome.status === "cancelled") return { content: `The user did not give ${name}.` }
-          await keyring.store(name, description, outcome.value)
+          await store.store(name, description, outcome.value)
           // An overwritten value stays in the redactor too: old outputs can still hold it.
           redactor.add(name, outcome.value)
           known.add(name)
@@ -144,7 +144,7 @@ export default Plugin.define({
 
       editor.add({
         name: "delete",
-        description: "Delete a secret from the keyring.",
+        description: "Delete a secret from the secret store.",
         input: {
           type: "object",
           properties: { name: { type: "string", description: "The name of the secret." } },
@@ -162,7 +162,7 @@ export default Plugin.define({
             resources: [name],
             save: [name],
           })
-          await keyring.clear(name)
+          await store.clear(name)
           known.delete(name)
           // The redactor keeps the value: an old output that holds it stays hidden from the model.
           return { content: `Deleted ${name}.` }

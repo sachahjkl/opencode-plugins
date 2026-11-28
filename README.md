@@ -19,7 +19,7 @@ The recipient sees who sent the message and how to answer. A sender can send 30 
 
 Tools in the `secret` namespace:
 
-- `secret_request`: show you a form for a secret, then store it in the system keyring. The agent gets no value back.
+- `secret_request`: show you a form for a secret, then store it. The agent gets no value back.
 - `secret_list`: names and descriptions.
 - `secret_delete`: remove a secret.
 
@@ -27,6 +27,42 @@ A shell command that contains `$NAME` or `${NAME}` gets the secret `NAME` as an 
 replaces each value that it gave out with `[secret:NAME]` in tool results and in model requests.
 
 The form field is not masked: OpenCode forms have no password field yet.
+
+The secrets go to one of two stores:
+
+- `keyring` (default): the Secret Service of a desktop, such as GNOME Keyring, through `secret-tool` (libsecret).
+- `openbao`: the KV v2 engine of an OpenBao or Vault server, for a host without a desktop.
+
+### OpenBao
+
+```jsonc
+{
+  "package": "/path/to/opencode-plugins/src/secrets",
+  "options": {
+    "backend": "openbao",
+    "openbao": {
+      "address": "https://bao.example.com:8200",
+      "mount": "secret", // default
+      "path": "opencode", // default: secrets are at secret/data/opencode/<NAME>
+      // Either an AppRole of the host:
+      "roleIdFile": "/run/secrets/opencode-openbao-role-id",
+      "secretIdFile": "/run/secrets/opencode-openbao-secret-id"
+      // or a token: "tokenFile": "/run/secrets/opencode-openbao-token"
+    }
+  }
+}
+```
+
+The credentials are only in files. The plugin reads them at each login, so a rotation needs no restart. The policy of
+the host needs these rules (change `secret` and `opencode` if you change `mount` or `path`):
+
+```hcl
+path "secret/data/opencode/*" { capabilities = ["create", "update", "read"] }
+path "secret/metadata/opencode/*" { capabilities = ["create", "update", "read", "delete", "list"] }
+path "secret/metadata/opencode" { capabilities = ["list"] }
+```
+
+Hosts that use the same path share the secrets.
 
 ## google-ai-plan
 
@@ -40,8 +76,8 @@ environment variables (`GOOGLE_AI_PLAN_CLIENT_ID` and `GOOGLE_AI_PLAN_CLIENT_SEC
 
 ## Install
 
-The secrets plugin needs `secret-tool` (libsecret) and a Secret Service, such as GNOME Keyring. Add the plugins you
-want to `~/.config/opencode/opencode.jsonc`:
+Add the plugins you want to `~/.config/opencode/opencode.jsonc`. With Nix, `nix build github:sachahjkl/opencode-plugins`
+gives one folder per plugin (`<out>/secrets`, `<out>/session-mail`, `<out>/google-ai-plan`).
 
 ```jsonc
 {
@@ -50,7 +86,7 @@ want to `~/.config/opencode/opencode.jsonc`:
     {
       "package": "/path/to/opencode-plugins/src/secrets",
       // Only if secret-tool is not on the PATH of the OpenCode server.
-      "options": { "secretTool": "/run/current-system/sw/bin/secret-tool" }
+      "options": { "keyring": { "secretTool": "/run/current-system/sw/bin/secret-tool" } }
     },
     {
       "package": "/path/to/opencode-plugins/src/google-ai-plan",
