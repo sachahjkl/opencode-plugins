@@ -1,6 +1,6 @@
 # opencode-plugins
 
-Agents in different sessions talk to each other, and ask you for secrets that they use without seeing them.
+Agents in different sessions talk to each other, use secrets without seeing them, and sign in with a Google AI Ultra subscription.
 
 ## session-mail
 
@@ -28,10 +28,20 @@ replaces each value that it gave out with `[secret:NAME]` in tool results and in
 
 The form field is not masked: OpenCode forms have no password field yet.
 
+## google-ai-plan
+
+Adds the `google-ai-plan` provider (`Google AI Ultra`) with OAuth + DPoP (RFC 9449) sign-in and routes OpenCode's
+built-in Google Interactions driver to `/v1beta/interactions:createPerUserQuota`.
+
+Models: `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`, and `gemini-3.5-flash-lite`.
+
+Provide an approved Google Desktop OAuth client through plugin `options` (`clientId` and `clientSecret`) or
+environment variables (`GOOGLE_AI_PLAN_CLIENT_ID` and `GOOGLE_AI_PLAN_CLIENT_SECRET`). Run `opencode auth login google-ai-plan`.
+
 ## Install
 
-The secrets plugin needs `secret-tool` (libsecret) and a Secret Service, such as GNOME Keyring. Add both plugins to
-`~/.config/opencode/opencode.jsonc`:
+The secrets plugin needs `secret-tool` (libsecret) and a Secret Service, such as GNOME Keyring. Add the plugins you
+want to `~/.config/opencode/opencode.jsonc`:
 
 ```jsonc
 {
@@ -41,6 +51,13 @@ The secrets plugin needs `secret-tool` (libsecret) and a Secret Service, such as
       "package": "/path/to/opencode-plugins/src/secrets",
       // Only if secret-tool is not on the PATH of the OpenCode server.
       "options": { "secretTool": "/run/current-system/sw/bin/secret-tool" }
+    },
+    {
+      "package": "/path/to/opencode-plugins/src/google-ai-plan",
+      "options": {
+        "clientId": "<google-desktop-oauth-client-id>",
+        "clientSecret": "<google-desktop-oauth-client-secret>"
+      }
     }
   ]
 }

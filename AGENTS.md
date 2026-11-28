@@ -1,9 +1,10 @@
 # opencode-plugins
 
-Two OpenCode V2 server plugins in TypeScript, run by Bun inside the OpenCode server:
+Three OpenCode V2 server plugins in TypeScript, run by Bun inside the OpenCode server:
 
 - `src/session-mail`: messages between sessions.
 - `src/secrets`: secrets in the system keyring, asked through a form, given to shell commands.
+- `src/google-ai-plan`: Google AI Ultra subscription authentication via OAuth + DPoP over the Interactions per-user-quota API.
 
 ## Build and test
 
