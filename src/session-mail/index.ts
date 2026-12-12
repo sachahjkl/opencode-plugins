@@ -2,10 +2,11 @@ import { randomUUID } from "node:crypto"
 import { readFile, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { Plugin } from "@opencode/plugin"
-import { formatEnvelope, isName, isSessionID, RateLimiter } from "./address.ts"
+import { formatEnvelope, isName, isSessionID } from "./address.ts"
 import { Api, projectOf } from "./api.ts"
 import { expandPath, iconDataURI, imageType, parseModel } from "./project.ts"
-import { Registry } from "./registry.ts"
+import { type Letter, Registry } from "./registry.ts"
+import { Mail } from "./rpc.ts"
 
 const NAMESPACE = "mail"
 const PROJECT_NAMESPACE = "project"
@@ -18,13 +19,12 @@ function text(input: unknown, key: string): string | undefined {
 export default Plugin.define({
   id: "session-mail",
   async setup(ctx) {
-    const registry = new Registry(typeof ctx.options.directory === "string" ? ctx.options.directory : undefined)
+    const registry = await Registry.open(typeof ctx.options.directory === "string" ? ctx.options.directory : undefined)
     const limit = typeof ctx.options.maxPerWindow === "number" ? ctx.options.maxPerWindow : 30
     const windowMs = typeof ctx.options.windowMinutes === "number" ? ctx.options.windowMinutes * 60_000 : 600_000
-    const limiter = new RateLimiter(limit, windowMs)
     const api = new Api(typeof ctx.options.opencode === "string" ? ctx.options.opencode : undefined)
 
-    const directoryOf = async (input: string): Promise<string> => {
+    const directoryOf = async (input: string) => {
       const directory = expandPath(input, homedir())
       const info = await stat(directory).catch(() => undefined)
       if (!info?.isDirectory()) throw new Error(`${directory} is not a directory`)
@@ -34,61 +34,77 @@ export default Plugin.define({
     const session = async (sessionID: string) => {
       try {
         return await ctx.session.get({ sessionID })
-      } catch {
-        return undefined
+      } catch (error) {
+        if ((error as { _tag?: string })?._tag === "SessionNotFoundError") return undefined
+        throw error
       }
     }
-    const isLive = async (sessionID: string) => (await session(sessionID)) !== undefined
-
-    // A name of a deleted session is removed when someone uses it, so a stale name never receives mail.
-    const resolve = async (address: string): Promise<string> => {
-      if (isSessionID(address)) {
-        if (await isLive(address)) return address
-        throw new Error(`no session ${address}`)
-      }
+    const isLive = async (id: string) => (await session(id)) !== undefined
+    const resolve = async (address: string) => {
       const name = address.toLowerCase()
-      if (!isName(name)) throw new Error(`"${address}" is neither a session ID (ses_...) nor a valid name`)
-      const sessionID = await registry.resolve(name)
-      if (!sessionID)
-        throw new Error(
-          `no session has the name "${name}". Call the peers tool of the ${NAMESPACE} namespace to see the names.`,
-        )
-      if (await isLive(sessionID)) return sessionID
-      await registry.remove(name)
-      throw new Error(`the session of "${name}" no longer exists; the name is free again`)
+      const id = isSessionID(address) ? address : registry.resolve(name)
+      if (!id) throw new Error(`unknown mail address: ${address}`)
+      if (await isLive(id)) return id
+      if (isName(name)) registry.remove(name, id)
+      throw new Error(`no session ${id}`)
     }
-
-    const describe = async (sessionID: string, name?: string) => {
-      const info = await session(sessionID)
-      const parts = [name ? `${name} (${sessionID})` : sessionID]
-      if (info?.title) parts.push(`"${info.title}"`)
-      if (info?.location?.directory) parts.push(info.location.directory)
-      return parts.join(" - ")
+    const active = async () => {
+      const result = (await api.call("get", "/api/session/active")) as { data: Record<string, { type: string }> }
+      return new Set(Object.keys(result.data).filter((id) => isSessionID(id) && result.data[id]?.type === "running"))
     }
+    const describe = (id: string, name = registry.nameOf(id)) => (name ? `${name} (${id})` : id)
 
-    // One path for every message, so that a first message from start and a message from send look the same.
-    const deliver = async (from: string, target: string, body: string, mode: "wake" | "notice") => {
-      if (target === from) throw new Error("a session cannot send a message to itself")
-      if (!limiter.take(from)) {
-        throw new Error(`this session sent ${limit} messages in the window; wait before you send more`)
+    const deliver = async (
+      sender: string,
+      recipient: string,
+      body: string,
+      mode: "wake" | "notice",
+      kind: Letter["kind"] = "message",
+      parent: string | null = null,
+      timeout?: number,
+    ) => {
+      if (!body) throw new Error("the message is empty")
+      const id = randomUUID()
+      const fromName = registry.nameOf(sender)
+      const created = Date.now()
+      const expires = timeout ? created + timeout * 1000 : null
+      const message = formatEnvelope({ id, fromSession: sender, fromName, text: body, kind, parent, expires })
+      const metadata = { sessionMail: { id, from: sender, ...(fromName ? { fromName } : {}), kind, parent } }
+      registry.reserve({ id, sender, recipient, body, kind, parent, created, expires }, limit, windowMs)
+      try {
+        if (mode === "notice") {
+          await ctx.session.synthetic({
+            sessionID: recipient,
+            text: message,
+            metadata,
+            description: `Message from ${fromName ?? sender}`,
+            resume: false,
+          })
+        } else {
+          await ctx.session.prompt({ sessionID: recipient, text: message, metadata, delivery: "steer" })
+        }
+      } catch (error) {
+        registry.reject(id)
+        throw error
       }
-      const id = randomUUID().slice(0, 8)
-      const fromName = await registry.nameOf(from)
-      const message = formatEnvelope({ id, fromSession: from, fromName, text: body })
-      const metadata = { sessionMail: { id, from, ...(fromName ? { fromName } : {}) } }
-      if (mode === "notice") {
-        await ctx.session.synthetic({
-          sessionID: target,
-          text: message,
-          description: `Message from ${fromName ?? from}`,
-          metadata,
-          resume: false,
-        })
-      } else {
-        await ctx.session.prompt({ sessionID: target, text: message, delivery: "steer", metadata })
-      }
+      registry.accept(id)
       return id
     }
+
+    const messages = (sessionID: string, pending = false, before?: string) =>
+      registry.inbox(sessionID, pending, before).map((row) => {
+        const peer = row.sender === sessionID ? `to ${describe(row.recipient)}` : `from ${describe(row.sender)}`
+        const title = `${new Date(row.created).toISOString()} ${row.kind} ${peer} · ${row.state}`
+        const body = `${row.body}\n\nID: ${row.id}${row.parent ? `\nIn reply to: ${row.parent}` : ""}${row.expires ? `\nDeadline: ${new Date(row.expires).toISOString()}` : ""}`
+        return { id: row.id, title, body }
+      })
+
+    await ctx.rpc.register(Mail, {
+      inbox: async (input) => {
+        const { sessionID, before } = input as { sessionID: string; before?: string }
+        return { messages: messages(sessionID, false, before) }
+      },
+    })
 
     await ctx.tool.transform((editor) => {
       editor.namespace({
@@ -103,7 +119,7 @@ export default Plugin.define({
         input: { type: "object", properties: {}, additionalProperties: false },
         options: { namespace: NAMESPACE },
         execute: async (_input, context) => {
-          const name = await registry.nameOf(context.sessionID)
+          const name = registry.nameOf(context.sessionID)
           return {
             content: name
               ? `name: ${name}\nsession: ${context.sessionID}`
@@ -127,7 +143,7 @@ export default Plugin.define({
           const name = (text(input, "name") ?? "").toLowerCase()
           if (!isName(name)) throw new Error(`invalid name "${name}": use 2 to 32 lowercase letters, digits and '-'`)
           const result = await registry.claim(name, context.sessionID, isLive)
-          if (result.status === "taken") throw new Error(`the name "${name}" belongs to ${await describe(result.by)}`)
+          if (result.status === "taken") throw new Error(`the name "${name}" belongs to ${describe(result.by)}`)
           return {
             content: result.released
               ? `This session is now "${name}". The old name "${result.released}" is free.`
@@ -139,33 +155,158 @@ export default Plugin.define({
       editor.add({
         name: "peers",
         description:
-          "List the sessions that have a name. With recent: true, also list the recent top-level sessions without a name (reachable by session ID).",
+          "List named and running sessions with project directory, activity and incoming questions. Set recent to include recent idle sessions.",
         input: {
           type: "object",
-          properties: { recent: { type: "boolean", description: "Also list recent sessions without a name." } },
+          properties: { recent: { type: "boolean" } },
           additionalProperties: false,
         },
         options: { namespace: NAMESPACE },
         execute: async (input, context) => {
-          const entries = await registry.list()
-          const lines: string[] = []
-          for (const entry of entries) {
-            if (!(await isLive(entry.sessionID))) {
-              await registry.remove(entry.name)
-              continue
+          const running = await active()
+          const ids = new Set([...registry.list().map((entry) => entry.sessionID), ...running])
+          const pending = registry.pending()
+          const recent = (input as { recent?: boolean }).recent
+            ? (await ctx.session.list({ limit: 20, parentID: null, order: "desc" })).data
+            : []
+          const known = new Map(recent.map((info) => [info.id, info]))
+          for (const id of known.keys()) ids.add(id)
+          const lines = await Promise.all(
+            [...ids].map(async (id) => {
+              const info = known.get(id) ?? (await session(id))
+              if (!info) return undefined
+              const self = id === context.sessionID ? " (this session)" : ""
+              return `${describe(id)}${self} · ${running.has(id) ? "running" : "idle"} · ${pending.get(id) ?? 0} pending · ${info.title ?? ""} · ${info.location.directory}`
+            }),
+          )
+          return { content: lines.filter(Boolean).join("\n") || "No sessions found." }
+        },
+      })
+
+      editor.add({
+        name: "ask",
+        description:
+          "Ask another session a question. Continue working. Its reply steers this session. A deadline expires the question without waking you.",
+        input: {
+          type: "object",
+          properties: {
+            to: { type: "string", description: "Name or session ID." },
+            text: { type: "string" },
+            timeoutSeconds: {
+              type: "integer",
+              minimum: 1,
+              maximum: 2592000,
+              description: "Optional deadline, in seconds from now.",
+            },
+          },
+          required: ["to", "text"],
+          additionalProperties: false,
+        },
+        options: { namespace: NAMESPACE },
+        execute: async (input, context) => {
+          const target = await resolve(text(input, "to") ?? "")
+          const timeout = (input as { timeoutSeconds?: number }).timeoutSeconds
+          const id = await deliver(
+            context.sessionID,
+            target,
+            text(input, "text") ?? "",
+            "wake",
+            "question",
+            null,
+            timeout,
+          )
+          return { content: `Question ${id} accepted by ${describe(target)}. Continue working.` }
+        },
+      })
+
+      editor.add({
+        name: "reply",
+        description:
+          "Reply to an incoming message ID. The original sender receives the reply even after a rename. A question accepts one answer.",
+        input: {
+          type: "object",
+          properties: { id: { type: "string" }, text: { type: "string" } },
+          required: ["id", "text"],
+          additionalProperties: false,
+        },
+        options: { namespace: NAMESPACE },
+        execute: async (input, context) => {
+          const original = registry.original(text(input, "id") ?? "", context.sessionID)
+          const id = await deliver(
+            context.sessionID,
+            original.sender,
+            text(input, "text") ?? "",
+            "wake",
+            original.kind === "question" ? "answer" : "message",
+            original.id,
+          )
+          return { content: `Reply ${id} accepted by ${describe(original.sender)}.` }
+        },
+      })
+
+      editor.add({
+        name: "inbox",
+        description:
+          "Read up to 50 received and sent messages, newest first. Filter pending questions or pass the oldest ID as before.",
+        input: {
+          type: "object",
+          properties: { pending: { type: "boolean" }, before: { type: "string" } },
+          additionalProperties: false,
+        },
+        options: { namespace: NAMESPACE },
+        execute: async (input, context) => {
+          const rows = messages(context.sessionID, (input as { pending?: boolean }).pending, text(input, "before"))
+          return { content: rows.map((row) => `${row.title}\n${row.body}`).join("\n\n") || "No messages." }
+        },
+      })
+
+      editor.add({
+        name: "broadcast",
+        description:
+          "Send a one-way announcement to running sessions or a list of names and IDs. Excludes this session and duplicate recipients. Reports individual failures.",
+        input: {
+          type: "object",
+          properties: {
+            to: {
+              oneOf: [
+                { type: "string", enum: ["active"] },
+                { type: "array", items: { type: "string" }, minItems: 1 },
+              ],
+              description: "Use active for all running sessions.",
+            },
+            text: { type: "string" },
+          },
+          required: ["to", "text"],
+          additionalProperties: false,
+        },
+        options: { namespace: NAMESPACE },
+        execute: async (input, context) => {
+          const { to } = input as { to: "active" | string[] }
+          const body = text(input, "text")
+          if (!body) throw new Error("the message is empty")
+          const targets = new Set<string>()
+          const results: string[] = []
+          if (to === "active") {
+            for (const id of await active()) targets.add(id)
+          } else {
+            for (const address of new Set(to)) {
+              try {
+                targets.add(await resolve(address.trim()))
+              } catch (error) {
+                results.push(`${address}: ${error}`)
+              }
             }
-            const self = entry.sessionID === context.sessionID ? " (this session)" : ""
-            lines.push(`- ${await describe(entry.sessionID, entry.name)}${self}`)
           }
-          if ((input as { recent?: boolean }).recent === true) {
-            const named = new Set(entries.map((entry) => entry.sessionID))
-            const page = await ctx.session.list({ limit: 20, parentID: null, order: "desc" })
-            for (const info of page.data) {
-              if (named.has(info.id) || info.id === context.sessionID) continue
-              lines.push(`- ${info.id} - "${info.title ?? ""}" - ${info.location.directory}`)
+          targets.delete(context.sessionID)
+          for (const target of targets) {
+            try {
+              const id = await deliver(context.sessionID, target, body, "wake", "announcement")
+              results.push(`${target}: accepted ${id}`)
+            } catch (error) {
+              results.push(`${target}: ${error}`)
             }
           }
-          return { content: lines.length > 0 ? lines.join("\n") : "No session has a name." }
+          return { content: results.join("\n") || "No other active sessions." }
         },
       })
 
@@ -192,7 +333,7 @@ export default Plugin.define({
           const mode = (input as { mode?: string }).mode === "notice" ? "notice" : "wake"
           const id = await deliver(context.sessionID, target, body, mode)
           return {
-            content: `Sent message ${id} to ${await describe(target, isName(to.toLowerCase()) ? to.toLowerCase() : undefined)}.`,
+            content: `Sent message ${id} to ${describe(target)}.`,
           }
         },
       })
@@ -233,9 +374,8 @@ export default Plugin.define({
           }
           // Check the name before the session exists, so that a taken name does not leave an orphan session.
           if (name !== undefined) {
-            const holder = await registry.resolve(name)
-            if (holder && (await isLive(holder)))
-              throw new Error(`the name "${name}" belongs to ${await describe(holder)}`)
+            const holder = registry.resolve(name)
+            if (holder && (await isLive(holder))) throw new Error(`the name "${name}" belongs to ${describe(holder)}`)
           }
           const modelText = text(input, "model")
           const caller = await session(context.sessionID)
@@ -251,7 +391,9 @@ export default Plugin.define({
           })
           const lines = [`Started session ${created.id} in ${directory}.`]
           if (name !== undefined) {
-            const claim = await registry.claim(name, created.id, isLive)
+            const claim = await registry.claim(name, created.id, isLive).catch((error) => {
+              throw new Error(`Session ${created.id} exists without its first message. Cannot claim ${name}: ${error}`)
+            })
             lines.push(
               claim.status === "claimed"
                 ? `Its mail name is "${name}".`
@@ -260,7 +402,14 @@ export default Plugin.define({
           }
           const body = text(input, "text") ?? ""
           if (body.length > 0) {
-            const id = await deliver(context.sessionID, created.id, body, "wake")
+            let id: string
+            try {
+              id = await deliver(context.sessionID, created.id, body, "wake")
+            } catch (error) {
+              throw new Error(
+                `Session ${created.id} exists. First message failed: ${error}. Retry with mail.send to this ID.`,
+              )
+            }
             lines.push(`It received message ${id} and starts now. It can answer you by mail.`)
           } else {
             lines.push("It has no message yet and waits.")
@@ -321,5 +470,6 @@ export default Plugin.define({
         },
       })
     })
+    return () => registry.close()
   },
 })

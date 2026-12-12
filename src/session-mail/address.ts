@@ -15,6 +15,9 @@ export interface Envelope {
   readonly fromSession: string
   readonly fromName?: string
   readonly text: string
+  readonly kind: string
+  readonly parent?: string | null
+  readonly expires?: number | null
 }
 
 function escapeAttribute(value: string): string {
@@ -28,32 +31,16 @@ export function formatEnvelope(envelope: Envelope): string {
     `from="${escapeAttribute(from)}"`,
     `session="${escapeAttribute(envelope.fromSession)}"`,
     `id="${escapeAttribute(envelope.id)}"`,
+    ...(envelope.expires ? [`deadline="${new Date(envelope.expires).toISOString()}"`] : []),
   ].join(" ")
+  const reply =
+    envelope.kind === "announcement"
+      ? "Announcement only. No reply is needed."
+      : `To reply, call mail.reply with id="${envelope.id}".`
   return [
-    `<session-mail ${attributes}>`,
+    `<session-mail ${attributes} kind="${envelope.kind}"${envelope.parent ? ` in-reply-to="${envelope.parent}"` : ""}>`,
     envelope.text,
     "</session-mail>",
-    `This message comes from another OpenCode session, not from the user. To answer, call the mail send tool with to="${from}".`,
+    `Another OpenCode session sent this message, not the user. ${reply}`,
   ].join("\n")
-}
-
-// A sliding window per sender: two agents that answer each other must not loop without end.
-export class RateLimiter {
-  readonly #sent = new Map<string, number[]>()
-
-  constructor(
-    readonly limit: number,
-    readonly windowMs: number,
-  ) {}
-
-  take(sender: string, now: number = Date.now()): boolean {
-    const recent = (this.#sent.get(sender) ?? []).filter((time) => now - time < this.windowMs)
-    if (recent.length >= this.limit) {
-      this.#sent.set(sender, recent)
-      return false
-    }
-    recent.push(now)
-    this.#sent.set(sender, recent)
-    return true
-  }
 }

@@ -1,7 +1,7 @@
 # Intent
 
-Three OpenCode server plugins. Each plugin is one folder in `src/` that OpenCode loads as a local plugin directory
-(`index.ts`). The plugins use the V2 Promise API (`@opencode/plugin`) and have no runtime dependency outside Bun,
+OpenCode loads each folder in `src/` as a local server (`index.ts`) or terminal (`tui.ts`) plugin.
+The plugins use the V2 Promise API (`@opencode/plugin`) and have no runtime dependency outside Bun,
 Node built-ins and that API.
 
 - `src/session-mail`: the sessions of one machine send messages to each other.
@@ -12,9 +12,8 @@ Node built-ins and that API.
 
 ## Subtleties
 
-- One OpenCode server runs one plugin instance per location (directory). State that all sessions share
-  (the mail names) lives on disk under `$XDG_STATE_HOME`, not in `ctx.storage`, so that every instance and every
-  server process sees the same state.
+- OpenCode runs one server plugin instance per location. Session mail shares names, messages and rate limits
+  through SQLite under `$XDG_STATE_HOME`. The `mail-tui` client reads messages from the server via RPC.
 - The plugin context has no form API. The secrets plugin creates its form with the public CLI
   (`opencode api post /api/session/<id>/form`) and reads the answer from `ctx.event.subscribe`. The value never goes
   through a command line, because the CLI writes its arguments to `opencode.log`.

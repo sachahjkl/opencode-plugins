@@ -10,11 +10,10 @@ sent the message and can answer.
 - The address of a session is its session ID. It always works.
 - A session can claim a name: lowercase letters, digits and `-`, 2 to 32 characters. The name is the "key" that other
   sessions use. Names are easier to give to an agent than session IDs.
-- The registry is one file per name: `$XDG_STATE_HOME/opencode/session-mail/names/<name>`, content = session ID.
-  A claim creates the file with `O_EXCL` (`wx`), so two claims of one name cannot both succeed, also across
-  processes. A JSON registry file needs a lock for the same guarantee.
+- The server owns one SQLite database across locations. Unique keys enforce one name per session and one session
+  per name. Check the owner outside the transaction. Only replace that owner if it still matches.
 - A session has at most one name. A new claim removes the old name of that session.
-- A name whose session no longer exists is stale. A claim takes it over; a send removes it and fails.
+- Only a confirmed missing session releases its name. A temporary service failure must preserve the address.
 
 Refused: the session metadata as the registry. `session.list` cannot filter on metadata, so a lookup reads every
 session.
@@ -33,7 +32,14 @@ does not sign messages: there is no other party to protect against.
   start.
 - The text is wrapped in `<session-mail from="..." session="..." id="...">`. The wrapper tells the recipient that the
   text comes from another agent, not from the user, and gives the reply address.
-- The prompt metadata carries `{ sessionMail: { from, id } }` for clients and other plugins.
+- The inbox records both ends before delivery. Only the recipient can reply. Route replies to the original session ID
+  because another session can claim the same name later. A question accepts one answer. A deadline expires the
+  question without keeping a tool or a timer alive.
+- Server acceptance is not proof that the model read a message. Show the difference between an attempted delivery,
+  acceptance and an answer. Never retry an uncertain delivery automatically.
+- Broadcast takes a snapshot of running sessions or an explicit address list. Deduplicate by ID and exclude the sender.
+  Each delivery counts toward the limit. Report failures per recipient so retries need not duplicate other deliveries.
+- The terminal reads mail through RPC. Only the server opens the database, including when the client is remote.
 
 ## Start
 
@@ -79,7 +85,10 @@ must be 90 KiB or less. A 256 × 256 PNG is far below that.
 ## Limits
 
 Two agents that answer each other can loop without end. The plugin counts the messages of each sender in a sliding
-window (default 30 per 10 minutes, option `maxPerWindow`) and refuses more. The counter is in memory: a restart resets
-it, which is acceptable for a guard against loops.
+window (default 30 per 10 minutes, option `maxPerWindow`) and refuses more. Count reservations in the same transaction
+as each new message so that different locations share the limit. Release a reservation if OpenCode rejects it.
+
+If a new session exists but its first message fails, report its ID. Deleting the session can destroy work
+that another client started after creation.
 
 A session cannot send to itself.

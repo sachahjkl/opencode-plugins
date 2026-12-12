@@ -1,93 +1,165 @@
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { Database } from "bun:sqlite"
+import { mkdir } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { isName } from "./address.ts"
 
-export function defaultRegistryDirectory(): string {
-  const state = process.env.XDG_STATE_HOME || join(homedir(), ".local", "state")
-  return join(state, "opencode", "session-mail", "names")
-}
-
 export interface Entry {
-  readonly name: string
-  readonly sessionID: string
+  name: string
+  sessionID: string
 }
 
-export type ClaimResult =
-  | { readonly status: "claimed"; readonly released?: string }
-  | { readonly status: "taken"; readonly by: string }
-
-function isMissing(error: unknown): boolean {
-  return (error as NodeJS.ErrnoException).code === "ENOENT"
+export interface Letter {
+  id: string
+  sender: string
+  recipient: string
+  body: string
+  kind: "message" | "question" | "answer" | "announcement"
+  parent: string | null
+  expires: number | null
+  created: number
 }
 
-function isExisting(error: unknown): boolean {
-  return (error as NodeJS.ErrnoException).code === "EEXIST"
-}
+type ClaimResult = { status: "claimed"; released?: string } | { status: "taken"; by: string }
 
-// One file per name. Creation with the `wx` flag is atomic, so two claims of one name cannot both succeed, even from
-// two server processes.
 export class Registry {
-  constructor(readonly directory: string = defaultRegistryDirectory()) {}
+  private constructor(private readonly db: Database) {}
 
-  #path(name: string): string {
-    return join(this.directory, name)
+  static async open(
+    directory = join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "opencode", "session-mail"),
+  ) {
+    await mkdir(directory, { recursive: true, mode: 0o700 })
+    const db = new Database(join(directory, "mail.sqlite"), { create: true, strict: true })
+    db.exec(`
+      PRAGMA busy_timeout = 1000;
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE IF NOT EXISTS names(name TEXT PRIMARY KEY, sessionID TEXT UNIQUE NOT NULL);
+      CREATE TABLE IF NOT EXISTS mail(
+        id TEXT PRIMARY KEY, sender TEXT NOT NULL, recipient TEXT NOT NULL, body TEXT NOT NULL,
+        kind TEXT NOT NULL, parent TEXT, expires INTEGER, created INTEGER NOT NULL, accepted INTEGER DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS sent ON mail(sender, created);
+      CREATE INDEX IF NOT EXISTS received ON mail(recipient, created);
+      CREATE UNIQUE INDEX IF NOT EXISTS answer ON mail(parent) WHERE kind = 'answer';
+    `)
+    return new Registry(db)
   }
 
-  async resolve(name: string): Promise<string | undefined> {
-    if (!isName(name)) return undefined
-    try {
-      return (await readFile(this.#path(name), "utf8")).trim()
-    } catch (error) {
-      if (isMissing(error)) return undefined
-      throw error
-    }
+  close() {
+    this.db.close()
   }
 
-  async list(): Promise<Entry[]> {
-    let names: string[]
-    try {
-      names = await readdir(this.directory)
-    } catch (error) {
-      if (isMissing(error)) return []
-      throw error
-    }
-    const entries = await Promise.all(
-      names.filter(isName).map(async (name) => {
-        const sessionID = await this.resolve(name)
-        return sessionID ? { name, sessionID } : undefined
-      }),
-    )
-    return entries.filter((entry): entry is Entry => entry !== undefined).sort((a, b) => a.name.localeCompare(b.name))
+  resolve(name: string) {
+    return this.db.query<Entry, [string]>("SELECT * FROM names WHERE name=?").get(name)?.sessionID
   }
 
-  async nameOf(sessionID: string): Promise<string | undefined> {
-    return (await this.list()).find((entry) => entry.sessionID === sessionID)?.name
+  nameOf(sessionID: string) {
+    return this.db.query<Entry, [string]>("SELECT * FROM names WHERE sessionID=?").get(sessionID)?.name
   }
 
-  async remove(name: string): Promise<void> {
-    await rm(this.#path(name), { force: true })
+  list() {
+    return this.db.query<Entry, []>("SELECT * FROM names ORDER BY name").all()
   }
 
-  // `isLive` tells whether a session still exists: the name of a deleted session is free again.
-  async claim(name: string, sessionID: string, isLive: (sessionID: string) => Promise<boolean>): Promise<ClaimResult> {
+  remove(name: string, owner: string) {
+    this.db.run("DELETE FROM names WHERE name=? AND sessionID=?", [name, owner])
+  }
+
+  async claim(name: string, sessionID: string, isLive: (id: string) => Promise<boolean>): Promise<ClaimResult> {
     if (!isName(name)) throw new Error(`invalid name "${name}"`)
-    await mkdir(this.directory, { recursive: true })
-    const previous = await this.nameOf(sessionID)
-    if (previous === name) return { status: "claimed" }
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        await writeFile(this.#path(name), sessionID, { flag: "wx" })
-        if (previous) await this.remove(previous)
+    const holder = this.resolve(name)
+    if (holder && holder !== sessionID && (await isLive(holder))) return { status: "taken", by: holder }
+    return this.db
+      .transaction((): ClaimResult => {
+        const current = this.resolve(name)
+        if (current === sessionID) return { status: "claimed" }
+        if (current && current !== holder) return { status: "taken", by: current }
+        const previous = this.nameOf(sessionID)
+        if (current) this.remove(name, current)
+        if (previous) this.remove(previous, sessionID)
+        this.db.run("INSERT INTO names VALUES (?,?)", [name, sessionID])
         return previous ? { status: "claimed", released: previous } : { status: "claimed" }
-      } catch (error) {
-        if (!isExisting(error)) throw error
-      }
-      const holder = await this.resolve(name)
-      if (holder && (await isLive(holder))) return { status: "taken", by: holder }
-      // A stale holder: remove its file and retry the atomic creation once.
-      await this.remove(name)
-    }
-    return { status: "taken", by: (await this.resolve(name)) ?? "unknown" }
+      })
+      .immediate()
+  }
+
+  original(id: string, recipient: string) {
+    const letter = this.db
+      .query<Letter, [string, string]>("SELECT * FROM mail WHERE id=? AND recipient=?")
+      .get(id, recipient)
+    if (!letter) throw new Error("no such incoming message")
+    if (letter.kind === "announcement") throw new Error("announcements need no reply")
+    return letter
+  }
+
+  reserve(letter: Letter, limit: number, windowMs: number) {
+    this.db
+      .transaction(() => {
+        const { id, sender, recipient, body, kind, parent, expires, created } = letter
+        if (sender === recipient) throw new Error("a session cannot send a message to itself")
+        if (parent) {
+          const original = this.original(parent, sender)
+          if (original.sender !== recipient) throw new Error("wrong reply address")
+          if (original.expires !== null && created >= original.expires) throw new Error("question expired")
+          if (this.db.query("SELECT 1 FROM mail WHERE parent=? AND kind='answer'").get(parent))
+            throw new Error("question already answered or reply in progress")
+        }
+        const count = this.db
+          .query<{ n: number }, [string, number]>("SELECT count(*) n FROM mail WHERE sender=? AND created>?")
+          .get(sender, created - windowMs)
+        if (count && count.n >= limit) throw new Error(`limit of ${limit} messages per window reached`)
+        this.db.run("INSERT INTO mail(id,sender,recipient,body,kind,parent,expires,created) VALUES(?,?,?,?,?,?,?,?)", [
+          id,
+          sender,
+          recipient,
+          body,
+          kind,
+          parent,
+          expires,
+          created,
+        ])
+      })
+      .immediate()
+  }
+
+  accept(id: string) {
+    this.db.run("UPDATE mail SET accepted=1 WHERE id=?", [id])
+  }
+
+  reject(id: string) {
+    this.db.run("DELETE FROM mail WHERE id=? AND accepted=0 AND NOT EXISTS (SELECT 1 FROM mail WHERE parent=?)", [
+      id,
+      id,
+    ])
+  }
+
+  pending(now = Date.now()) {
+    return new Map(
+      this.db
+        .query<{ recipient: string; n: number }, [number]>(`
+      SELECT recipient,count(*) n FROM mail m WHERE kind='question' AND accepted=1
+      AND (expires IS NULL OR expires>?) AND NOT EXISTS (SELECT 1 FROM mail WHERE parent=m.id AND kind='answer' AND accepted=1)
+      GROUP BY recipient`)
+        .all(now)
+        .map((row) => [row.recipient, row.n]),
+    )
+  }
+
+  inbox(sessionID: string, pending = false, before?: string, now = Date.now()) {
+    return this.db
+      .query<Letter & { state: string }, [number, string, string, string | null, number]>(`
+      WITH letters AS (
+        SELECT rowid AS position, *, CASE
+          WHEN accepted=0 THEN 'unconfirmed'
+          WHEN kind!='question' THEN 'accepted'
+          WHEN EXISTS (SELECT 1 FROM mail WHERE parent=m.id AND kind='answer' AND accepted=1) THEN 'answered'
+          WHEN expires<=? THEN 'expired'
+          ELSE 'pending' END AS state
+        FROM mail m WHERE sender=? OR recipient=?
+      )
+      SELECT * FROM letters WHERE position < COALESCE((SELECT rowid FROM mail WHERE id=?),9223372036854775807)
+        AND (?=0 OR state='pending') ORDER BY position DESC LIMIT 50
+    `)
+      .all(now, sessionID, sessionID, before ?? null, Number(pending))
   }
 }

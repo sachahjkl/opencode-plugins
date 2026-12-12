@@ -7,7 +7,14 @@ Agents in different sessions talk to each other, use secrets without seeing them
 Tools in the `mail` namespace:
 
 - `mail_name`: claim a name for this session, for example `wren-build`.
-- `mail_peers`: list the named sessions (`recent: true` adds recent sessions without a name).
+- `mail_peers`: list named and running sessions, their project folders and pending question counts.
+  Set `recent: true` to include recent idle sessions.
+- `mail_ask`: send a question and continue working. Set `timeoutSeconds` to expire it without a notification.
+- `mail_reply`: reply by message ID. A question accepts one answer. A reply reaches the original session even after a rename.
+- `mail_inbox`: read the last 50 sent and received messages. Set `pending: true` to see open questions.
+  Pass the oldest ID as `before` to read the next page.
+- `mail_broadcast`: send an announcement. Set `to` to `"active"` for all other running sessions or give a list of names
+  and session IDs. Each recipient counts toward the limit. Check the result for failures.
 - `mail_send`: send a message to a name or a session ID. With `wake` (default), an idle session starts immediately.
   A busy session reads the message before its next model call. With `notice`, the session reads it at its next turn.
 - `mail_whoami`: the address of this session.
@@ -20,6 +27,11 @@ Tools in the `project` namespace:
 
 The recipient sees who sent the message and how to answer. A sender can send 30 messages in 10 minutes
 (options `maxPerWindow` and `windowMinutes`).
+
+To read mail in the terminal, add `"/path/to/opencode-plugins/src/mail-tui"` to `plugins` in
+`~/.config/opencode/cli.json`. With Nix, use `<out>/mail-tui`. Open a session and type `/mail`.
+Select a message to read it. The server stores names and message history in
+`$XDG_STATE_HOME/opencode/session-mail/mail.sqlite`. Acceptance confirms delivery to OpenCode, not a read receipt.
 
 ## secrets
 
