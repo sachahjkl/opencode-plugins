@@ -1,6 +1,8 @@
 # opencode-plugins
 
-Two OpenCode V2 server plugins in TypeScript, run by Bun inside the OpenCode server:
+Three OpenCode V2 server plugins in TypeScript, run by Bun inside the OpenCode server:
+
+- `src/keepassxc`: create project secrets with the packaged local dialog. Run its tests under Xvfb.
 
 - `src/session-mail`: messages between sessions, new top-level sessions, and project name and image.
 - `src/secrets`: secrets in the system keyring or OpenBao, asked through a form, given to shell commands.

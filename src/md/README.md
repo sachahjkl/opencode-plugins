@@ -7,8 +7,7 @@ Node built-ins and that API.
 - `src/session-mail`: the sessions of one machine send messages to each other.
 - `src/secrets`: the agent asks the user for a secret, the plugin keeps it in a store (the system keyring or OpenBao), and shell commands
   receive it as an environment variable. The model never sees the value.
-- `src/google-ai-plan`: authenticates with a Google AI Ultra subscription via OAuth + DPoP and routes OpenCode's
-  built-in Google Interactions driver to `interactions:createPerUserQuota`.
+- `src/keepassxc`: create project secrets in a local dialog. A separate process handles encrypted storage.
 
 ## Subtleties
 
@@ -24,4 +23,4 @@ Node built-ins and that API.
 
 - [features/session-mail.md](features/session-mail.md): addresses, delivery and limits of the messages between sessions
 - [features/secrets.md](features/secrets.md): storage, request form, injection and redaction of secrets
-- [features/google-ai-plan.md](features/google-ai-plan.md): OAuth with DPoP, fixed model catalog and Interactions endpoint rewrite
+- [features/keepassxc.md](features/keepassxc.md): project groups and local confirmation

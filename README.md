@@ -1,6 +1,17 @@
 # opencode-plugins
 
-Agents in different sessions talk to each other, use secrets without seeing them, and sign in with a Google AI Ultra subscription.
+Agents exchange messages, use secrets without seeing them, and request new project secrets.
+
+## keepassxc
+
+Load the Nix package's `keepassxc` directory. Create `~/Documents/ProjectSecrets` with mode 0700.
+Ask OpenCode to create a secret by public label, such as `DEPLOY_TOKEN`. The `keepassxc_store` tool opens a local dialog.
+Confirm the project folder. Enter a value or generate one. On first save, choose a password for `Projects.kdbx`.
+Use KeePassXC to open the file. The tool cannot read, replace or delete an entry.
+
+Each canonical session path has a separate group. Matching paths on synchronized machines share a group.
+Groups share one database password. Save pending database edits before you use the dialog.
+On a virtual desktop, set `KEEPASSXC_DISPLAY` in the server environment to the local X display.
 
 ## session-mail
 
@@ -86,7 +97,7 @@ Hosts that use the same path share the secrets.
 ## Install
 
 Add the plugins you want to `~/.config/opencode/opencode.jsonc`. With Nix, `nix build github:sachahjkl/opencode-plugins`
-gives one folder per plugin (`<out>/secrets`, `<out>/session-mail`).
+gives one folder per plugin, including `<out>/keepassxc`, `<out>/secrets` and `<out>/session-mail`.
 
 ```jsonc
 {
