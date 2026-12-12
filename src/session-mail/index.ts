@@ -85,7 +85,7 @@ export default Plugin.define({
           resume: false,
         })
       } else {
-        await ctx.session.prompt({ sessionID: target, text: message, delivery: "queue", metadata })
+        await ctx.session.prompt({ sessionID: target, text: message, delivery: "steer", metadata })
       }
       return id
     }
@@ -172,7 +172,7 @@ export default Plugin.define({
       editor.add({
         name: "send",
         description:
-          "Send a message to another session. 'to' is a name or a session ID. With mode 'wake' (default), the message becomes a turn of the recipient: it starts now if idle, or after its current work. With mode 'notice', the recipient sees it at its next turn and does not start.",
+          "Send a message to another session. 'to' is a name or a session ID. Mode 'wake' (default) starts an idle session or steers a busy session before its next model call. Mode 'notice' leaves the message for the next turn without starting the session.",
         input: {
           type: "object",
           properties: {

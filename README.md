@@ -8,8 +8,8 @@ Tools in the `mail` namespace:
 
 - `mail_name`: claim a name for this session, for example `wren-build`.
 - `mail_peers`: list the named sessions (`recent: true` adds recent sessions without a name).
-- `mail_send`: send a message to a name or a session ID. With `wake` (default), the recipient starts a turn. With
-  `notice`, it reads the message at its next turn.
+- `mail_send`: send a message to a name or a session ID. With `wake` (default), an idle session starts immediately.
+  A busy session reads the message before its next model call. With `notice`, the session reads it at its next turn.
 - `mail_whoami`: the address of this session.
 - `mail_start`: start a new top-level session in a project folder, with a name and a first message. The new session
   uses the model of the caller unless you give another one.

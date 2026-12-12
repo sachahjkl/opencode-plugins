@@ -27,8 +27,8 @@ does not sign messages: there is no other party to protect against.
 
 ## Delivery
 
-- `wake` (default): `session.prompt` with `delivery: "queue"`. The message becomes a user turn of the recipient. If the
-  recipient is idle, it starts; if it is busy, the message waits for the end of the current work.
+- `wake` (default): `session.prompt` with `delivery: "steer"`. An idle session starts immediately. A busy session
+  receives the message before its next model call. This lets a correction reach the current turn even during a long task.
 - `notice`: `session.synthetic` with `resume: false`. The recipient sees the message at its next turn and does not
   start.
 - The text is wrapped in `<session-mail from="..." session="..." id="...">`. The wrapper tells the recipient that the
