@@ -26,10 +26,10 @@ does not sign messages: there is no other party to protect against.
 
 ## Delivery
 
-- `wake` (default): `session.prompt` with `delivery: "steer"`. An idle session starts immediately. A busy session
-  receives the message before its next model call. This lets a correction reach the current turn even during a long task.
-- `notice`: `session.synthetic` with `resume: false`. The recipient sees the message at its next turn and does not
-  start.
+- Mail uses `session.synthetic` with a short description. The transcript shows the sender instead of the envelope.
+  The model gets the full text. A client event alone cannot deliver context or start an idle agent.
+- `delivery: "steer"` puts mail before the next model call. Only `wake` (default) starts an idle session.
+  The opening task of `mail.start` remains a prompt so the new session has a visible task and a title.
 - The text is wrapped in `<session-mail from="..." session="..." id="...">`. The wrapper tells the recipient that the
   text comes from another agent, not from the user, and gives the reply address.
 - The inbox records both ends before delivery. Only the recipient can reply. Route replies to the original session ID

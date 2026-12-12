@@ -30,7 +30,8 @@ The recipient sees who sent the message and how to answer. A sender can send 30 
 
 To read mail in the terminal, add `"/path/to/opencode-plugins/src/mail-tui"` to `plugins` in
 `~/.config/opencode/cli.json`. With Nix, use `<out>/mail-tui`. Open a session and type `/mail`.
-Select a message to read it. The server stores names and message history in
+The transcript shows a short notification such as `Mail · trame`. Select a message in `/mail` to read it.
+The server stores names and message history in
 `$XDG_STATE_HOME/opencode/session-mail/mail.sqlite`. Acceptance confirms delivery to OpenCode, not a read receipt.
 
 ## secrets

@@ -5,7 +5,14 @@ import { join } from "node:path"
 import plugin from "./index.ts"
 
 type Tool = { name: string; execute: (input: unknown, context: { sessionID: string }) => Promise<{ content: string }> }
-type Prompt = { sessionID: string; delivery?: string; resume?: boolean; metadata: { sessionMail: { id: string } } }
+type Prompt = {
+  sessionID: string
+  text: string
+  description: string
+  delivery: string
+  resume: boolean
+  metadata: { sessionMail: { id: string } }
+}
 
 test("mail follows IDs across renames and handles partial broadcasts", async () => {
   const directory = await mkdtemp(join(tmpdir(), "mail-test-"))
@@ -24,7 +31,6 @@ test("mail follows IDs across renames and handles partial broadcasts", async () 
     },
     session: {
       get: ({ sessionID }: { sessionID: string }) => ({ id: sessionID }),
-      prompt: receive,
       synthetic: receive,
     },
   }
@@ -40,6 +46,10 @@ test("mail follows IDs across renames and handles partial broadcasts", async () 
     await call("ses_a", "ask", { to: "beta", text: "Ready?" })
     const id = sent[0]?.metadata.sessionMail.id
     expect(sent[0]?.delivery).toBe("steer")
+    expect(sent[0]?.description).toBe("Mail · alpha")
+    expect(sent[0]?.resume).toBe(true)
+    expect(sent[0]?.text).toContain("Ready?")
+    expect(sent[0]?.text).toContain(`mail.reply with id="${id}"`)
     expect(await call("ses_b", "inbox", { pending: true })).toContain("Ready?")
     await call("ses_a", "name", { name: "delta" })
     await call("ses_c", "name", { name: "alpha" })
@@ -54,6 +64,7 @@ test("mail follows IDs across renames and handles partial broadcasts", async () 
     expect(sent[2]?.sessionID).toBe("ses_b")
     await call("ses_a", "send", { to: "beta", text: "Later", mode: "notice" })
     expect(sent[3]?.resume).toBe(false)
+    expect(sent[3]?.description).toBe("Mail · delta")
   } finally {
     await cleanup?.()
     await rm(directory, { recursive: true, force: true })

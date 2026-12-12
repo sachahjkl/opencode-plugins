@@ -58,7 +58,7 @@ export default Plugin.define({
       sender: string,
       recipient: string,
       body: string,
-      mode: "wake" | "notice",
+      mode: "wake" | "notice" | "start",
       kind: Letter["kind"] = "message",
       parent: string | null = null,
       timeout?: number,
@@ -72,16 +72,17 @@ export default Plugin.define({
       const metadata = { sessionMail: { id, from: sender, ...(fromName ? { fromName } : {}), kind, parent } }
       registry.reserve({ id, sender, recipient, body, kind, parent, created, expires }, limit, windowMs)
       try {
-        if (mode === "notice") {
+        if (mode === "start") {
+          await ctx.session.prompt({ sessionID: recipient, text: message, metadata, delivery: "steer" })
+        } else {
           await ctx.session.synthetic({
             sessionID: recipient,
             text: message,
             metadata,
-            description: `Message from ${fromName ?? sender}`,
-            resume: false,
+            description: fromName ? `Mail · ${fromName}` : "Mail",
+            delivery: "steer",
+            resume: mode === "wake",
           })
-        } else {
-          await ctx.session.prompt({ sessionID: recipient, text: message, metadata, delivery: "steer" })
         }
       } catch (error) {
         registry.reject(id)
@@ -404,7 +405,7 @@ export default Plugin.define({
           if (body.length > 0) {
             let id: string
             try {
-              id = await deliver(context.sessionID, created.id, body, "wake")
+              id = await deliver(context.sessionID, created.id, body, "start")
             } catch (error) {
               throw new Error(
                 `Session ${created.id} exists. First message failed: ${error}. Retry with mail.send to this ID.`,
